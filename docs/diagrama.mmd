@@ -1,0 +1,31 @@
+flowchart LR
+    U([Usuário / cliente.py]) -- "HTTP REST<br/>POST /pedidos (.zip)<br/>GET /pedidos/{id}" --> ALB[Application Load Balancer<br/>health check /saude]
+
+    subgraph AZA [us-east-1a]
+        API1[entrada · API<br/>t3.micro]
+        W1[ocr-worker<br/>t3.small · N processos]
+    end
+    subgraph AZB [us-east-1b]
+        API2[entrada · API<br/>t3.micro]
+        W2[ocr-worker<br/>t3.small · N processos]
+    end
+
+    ALB -- HTTP :8000 --> API1
+    ALB -- HTTP :8000 --> API2
+
+    subgraph Gerenciados [Serviços gerenciados · replicados em várias zonas]
+        S3I[(S3 imagens)]
+        S3T[(S3 textos)]
+        QOCR[[SQS ocr<br/>+ DLQ]]
+        QRES[[SQS resultados<br/>+ DLQ]]
+        DDB[(DynamoDB<br/>pedidos · itens · lancamentos<br/>GSI por_mes)]
+    end
+
+    API1 & API2 -- "S3 API (HTTPS)" --> S3I
+    API1 & API2 -- "SQS SendMessageBatch" --> QOCR
+    QOCR -- "SQS ReceiveMessage<br/>(long polling)" --> W1 & W2
+    W1 & W2 -- "S3 GetObject" --> S3I
+    W1 & W2 -- "S3 PutObject" --> S3T
+    W1 & W2 -- "SQS SendMessage" --> QRES
+    QRES -- "SQS ReceiveMessage" --> API1 & API2
+    API1 & API2 -- "DynamoDB (HTTPS)<br/>escritas condicionais" --> DDB

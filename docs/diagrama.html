@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Diagrama · Tema B · Leitura de notas fiscais</title>
+<style>
+  html, body { margin: 0; background: #fff; }
+  svg { display: block; font-family: "Segoe UI", Arial, sans-serif; }
+  .t1 { font-size: 40px; font-weight: 700; fill: #0f172a; }
+  .t2 { font-size: 22px; fill: #475569; }
+  .h  { font-size: 22px; font-weight: 700; fill: #0f172a; }
+  .s  { font-size: 17px; fill: #334155; }
+  .lb { font-size: 16px; font-weight: 600; fill: #0f172a; }
+  .lbs{ font-size: 14px; fill: #475569; }
+  .ar { stroke: #0f172a; stroke-width: 2.5; fill: none; marker-end: url(#seta); }
+  .grp{ fill: #f8fafc; stroke: #64748b; stroke-width: 2; stroke-dasharray: 8 6; }
+  .za { fill: #dbeafe; stroke: #2563eb; stroke-width: 2.5; }
+  .zb { fill: #dcfce7; stroke: #16a34a; stroke-width: 2.5; }
+  .q  { fill: #ffedd5; stroke: #ea580c; stroke-width: 2.5; }
+  .d  { fill: #ede9fe; stroke: #7c3aed; stroke-width: 2.5; }
+  .n  { fill: #f1f5f9; stroke: #334155; stroke-width: 2.5; }
+  .band { fill: #faf5ff; stroke: #c4b5fd; stroke-width: 1.5; }
+</style>
+</head>
+<body>
+<svg width="1920" height="1080" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="seta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/>
+    </marker>
+  </defs>
+
+  <!-- título -->
+  <text x="60" y="62" class="t1">Leitura de notas fiscais na AWS</text>
+  <text x="60" y="98" class="t2">Padrão: serviço de entrada + fila + trabalhadores · região us-east-1 · tudo criado por CloudFormation</text>
+
+  <g transform="translate(100,0)">
+    <!-- cliente -->
+    <rect x="20" y="440" width="150" height="90" rx="45" class="n"/>
+    <text x="95" y="480" text-anchor="middle" class="h">Usuário</text>
+    <text x="95" y="506" text-anchor="middle" class="s">cliente.py</text>
+
+    <!-- ALB -->
+    <rect x="280" y="420" width="180" height="130" rx="12" class="n"/>
+    <text x="370" y="465" text-anchor="middle" class="h">Load</text>
+    <text x="370" y="490" text-anchor="middle" class="h">Balancer (ALB)</text>
+    <text x="370" y="520" text-anchor="middle" class="s">health check /saude</text>
+
+    <path d="M170,485 L276,485" class="ar"/>
+    <text x="223" y="470" text-anchor="middle" class="lb">HTTP REST</text>
+    <text x="223" y="507" text-anchor="middle" class="lbs">POST · GET</text>
+
+    <!-- serviço de entrada -->
+    <rect x="540" y="160" width="320" height="590" rx="18" class="grp"/>
+    <text x="700" y="196" text-anchor="middle" class="h">Serviço de entrada</text>
+    <text x="700" y="222" text-anchor="middle" class="s">API REST · 2 instâncias (ASG)</text>
+
+    <rect x="570" y="255" width="260" height="160" rx="12" class="za"/>
+    <text x="700" y="300" text-anchor="middle" class="h">API · instância 1</text>
+    <text x="700" y="330" text-anchor="middle" class="s">zona us-east-1a</text>
+    <text x="700" y="356" text-anchor="middle" class="s">EC2 t3.micro</text>
+    <text x="700" y="388" text-anchor="middle" class="lbs">dona das tabelas e das imagens</text>
+
+    <rect x="570" y="540" width="260" height="160" rx="12" class="zb"/>
+    <text x="700" y="585" text-anchor="middle" class="h">API · instância 2</text>
+    <text x="700" y="615" text-anchor="middle" class="s">zona us-east-1b</text>
+    <text x="700" y="641" text-anchor="middle" class="s">EC2 t3.micro</text>
+    <text x="700" y="673" text-anchor="middle" class="lbs">dona das tabelas e das imagens</text>
+
+    <path d="M460,465 L566,345" class="ar"/>
+    <path d="M460,505 L566,615" class="ar"/>
+    <text x="505" y="372" text-anchor="end" class="lb">HTTP</text>
+    <text x="505" y="392" text-anchor="end" class="lbs">:8000</text>
+
+    <!-- filas -->
+    <rect x="980" y="250" width="240" height="115" rx="12" class="q"/>
+    <text x="1100" y="292" text-anchor="middle" class="h">Fila SQS "ocr"</text>
+    <text x="1100" y="320" text-anchor="middle" class="s">1 mensagem por imagem</text>
+    <text x="1100" y="345" text-anchor="middle" class="lbs">+ fila de mensagens mortas</text>
+
+    <rect x="980" y="560" width="240" height="115" rx="12" class="q"/>
+    <text x="1100" y="602" text-anchor="middle" class="h">Fila SQS "resultados"</text>
+    <text x="1100" y="630" text-anchor="middle" class="s">campos lidos de cada nota</text>
+    <text x="1100" y="655" text-anchor="middle" class="lbs">+ fila de mensagens mortas</text>
+
+    <!-- serviço de trabalho -->
+    <rect x="1340" y="160" width="320" height="590" rx="18" class="grp"/>
+    <text x="1500" y="196" text-anchor="middle" class="h">Serviço de trabalho (OCR)</text>
+    <text x="1500" y="222" text-anchor="middle" class="s">Tesseract · 2 instâncias (ASG)</text>
+
+    <rect x="1370" y="255" width="260" height="160" rx="12" class="za"/>
+    <text x="1500" y="300" text-anchor="middle" class="h">OCR · instância 1</text>
+    <text x="1500" y="330" text-anchor="middle" class="s">zona us-east-1a</text>
+    <text x="1500" y="356" text-anchor="middle" class="s">EC2 t3.small</text>
+    <text x="1500" y="388" text-anchor="middle" class="lbs">2 processos · 1 imagem cada</text>
+
+    <rect x="1370" y="540" width="260" height="160" rx="12" class="zb"/>
+    <text x="1500" y="585" text-anchor="middle" class="h">OCR · instância 2</text>
+    <text x="1500" y="615" text-anchor="middle" class="s">zona us-east-1b</text>
+    <text x="1500" y="641" text-anchor="middle" class="s">EC2 t3.small</text>
+    <text x="1500" y="673" text-anchor="middle" class="lbs">2 processos · 1 imagem cada</text>
+
+    <!-- setas das filas -->
+    <path d="M860,307 L976,307" class="ar"/>
+    <text x="920" y="292" text-anchor="middle" class="lb">envia</text>
+    <text x="920" y="330" text-anchor="middle" class="lbs">SQS</text>
+
+    <path d="M1220,307 L1336,307" class="ar"/>
+    <text x="1280" y="292" text-anchor="middle" class="lb">retira</text>
+    <text x="1280" y="330" text-anchor="middle" class="lbs">SQS</text>
+
+    <path d="M1340,617 L1224,617" class="ar"/>
+    <text x="1280" y="602" text-anchor="middle" class="lb">publica</text>
+    <text x="1280" y="640" text-anchor="middle" class="lbs">SQS</text>
+
+    <path d="M980,617 L864,617" class="ar"/>
+    <text x="920" y="602" text-anchor="middle" class="lb">registra</text>
+    <text x="920" y="640" text-anchor="middle" class="lbs">SQS</text>
+
+    <!-- faixa de dados -->
+    <rect x="460" y="790" width="1280" height="270" rx="18" class="band"/>
+    <text x="1100" y="1048" text-anchor="middle" class="lb">Dados · serviços gerenciados, com cópias em pelo menos 3 zonas</text>
+
+    <!-- DynamoDB (cilindro) -->
+    <path d="M560,868 a140,22 0 0,0 280,0 a140,22 0 0,0 -280,0 v140 a140,22 0 0,0 280,0 v-140" class="d"/>
+    <text x="700" y="935" text-anchor="middle" class="h">DynamoDB</text>
+    <text x="700" y="963" text-anchor="middle" class="s">pedidos · itens · lancamentos</text>
+    <text x="700" y="990" text-anchor="middle" class="lbs">leitura forte + escrita condicional</text>
+
+    <!-- S3 imagens -->
+    <path d="M980,868 a120,22 0 0,0 240,0 a120,22 0 0,0 -240,0 v140 a120,22 0 0,0 240,0 v-140" class="d"/>
+    <text x="1100" y="945" text-anchor="middle" class="h">S3 imagens</text>
+    <text x="1100" y="973" text-anchor="middle" class="s">fotos das notas</text>
+
+    <!-- S3 textos -->
+    <path d="M1380,868 a120,22 0 0,0 240,0 a120,22 0 0,0 -240,0 v140 a120,22 0 0,0 240,0 v-140" class="d"/>
+    <text x="1500" y="945" text-anchor="middle" class="h">S3 textos</text>
+    <text x="1500" y="973" text-anchor="middle" class="s">texto lido pelo OCR</text>
+
+    <!-- setas de dados -->
+    <path d="M700,750 L700,842" class="ar"/>
+    <path d="M800,750 L1040,844" class="ar"/>
+    <text x="925" y="776" text-anchor="middle" class="lbs">grava imagens</text>
+    <path d="M1400,750 L1160,844" class="ar"/>
+    <text x="1275" y="776" text-anchor="middle" class="lbs">lê imagem</text>
+    <path d="M1500,750 L1500,842" class="ar"/>
+  </g>
+
+  <!-- legenda -->
+  <g transform="translate(60,800)">
+    <text x="0" y="22" class="lb">Legenda</text>
+    <rect x="0" y="40" width="34" height="24" rx="5" class="za"/>
+    <text x="46" y="58" class="s">zona us-east-1a</text>
+    <rect x="0" y="76" width="34" height="24" rx="5" class="zb"/>
+    <text x="46" y="94" class="s">zona us-east-1b</text>
+    <rect x="0" y="112" width="34" height="24" rx="5" class="q"/>
+    <text x="46" y="130" class="s">fila (SQS)</text>
+    <rect x="0" y="148" width="34" height="24" rx="5" class="d"/>
+    <text x="46" y="166" class="s">armazenamento</text>
+    <text x="0" y="210" class="lbs">Toda chamada: prazo de espera +</text>
+    <text x="0" y="230" class="lbs">novas tentativas com espera crescente</text>
+  </g>
+</svg>
+</body>
+</html>

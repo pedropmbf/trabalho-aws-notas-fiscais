@@ -1,0 +1,28 @@
+# dados gerados e pacotes
+dados/
+build/
+.api_url
+
+# credenciais: NUNCA no repositório (R8)
+.aws/
+*.pem
+*.key
+.env
+credentials
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# ambiente local
+.claude/settings.local.json
+.mcp.json
+.termbaker/
+.claude/
+CLAUDE.md
+TERMBAKER.md
+
+# enunciado do professor (não é parte da entrega)
+Projeto - Sistema Distribuido na Nuvem.pdf

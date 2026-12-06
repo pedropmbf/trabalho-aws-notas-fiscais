@@ -1,0 +1,357 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Tema B - Leitura de notas fiscais (OCR com Tesseract).
+  Servico de entrada (API, 2 instancias atras de um ALB) + fila SQS +
+  servico de trabalho OCR (2 instancias em 2 zonas) + DynamoDB e S3.
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetA:
+    Type: AWS::EC2::Subnet::Id
+    Description: Sub-rede na primeira zona (ex. us-east-1a)
+  SubnetB:
+    Type: AWS::EC2::Subnet::Id
+    Description: Sub-rede na segunda zona (ex. us-east-1b)
+  IpEquipe:
+    Type: String
+    Description: CIDR do endereco da equipe, unico liberado na porta 22 (ex. 200.1.2.3/32)
+  KeyName:
+    Type: String
+    Default: vockey
+    Description: Par de chaves para SSH (no Learner Lab ja existe o vockey)
+  ArtifactBucket:
+    Type: String
+    Description: Bucket com o codigo empacotado (criado pelo deploy.sh)
+  CodeKey:
+    Type: String
+    Description: Chave do .zip do codigo no bucket; mudar a chave troca as instancias
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+  TipoApi:
+    Type: String
+    Default: t3.micro
+  TipoWorker:
+    Type: String
+    Default: t3.small
+  QtdApi:
+    Type: Number
+    Default: 2
+  QtdWorkers:
+    Type: Number
+    Default: 2
+  VisibilidadeS:
+    Type: Number
+    Default: 30
+    Description: Prazo de invisibilidade da mensagem de OCR (tempo maximo para a imagem voltar a fila apos uma falha)
+
+Resources:
+  # ----------------------------------------------------------- dados (R4)
+  BucketImagens:          # dono: servico de entrada
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  BucketTextos:           # dono: servico de OCR (texto bruto lido de cada imagem)
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  TabelaPedidos:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pedido_id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pedido_id, KeyType: HASH }
+
+  TabelaItens:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pedido_id, AttributeType: S }
+        - { AttributeName: imagem_id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pedido_id, KeyType: HASH }
+        - { AttributeName: imagem_id, KeyType: RANGE }
+
+  TabelaLancamentos:      # uma linha por nota fiscal (CNPJ + numero): lancada uma unica vez
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: chave, AttributeType: S }
+        - { AttributeName: mes, AttributeType: S }
+      KeySchema:
+        - { AttributeName: chave, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: por_mes   # relatorio mensal: leitura eventualmente consistente
+          KeySchema:
+            - { AttributeName: mes, KeyType: HASH }
+            - { AttributeName: chave, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+
+  # ------------------------------------------------------------- filas
+  FilaOcrDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+
+  FilaOcr:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: !Ref VisibilidadeS
+      ReceiveMessageWaitTimeSeconds: 20
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt FilaOcrDlq.Arn
+        maxReceiveCount: 5
+
+  FilaResultadosDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+
+  FilaResultados:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 30
+      ReceiveMessageWaitTimeSeconds: 20
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt FilaResultadosDlq.Arn
+        maxReceiveCount: 5
+
+  # --------------------------------------------- grupos de seguranca (R8)
+  SgAlb:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ALB - HTTP publico
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+
+  SgApi:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: API - porta 8000 so a partir do ALB; SSH so da equipe
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 8000, ToPort: 8000, SourceSecurityGroupId: !Ref SgAlb }
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref IpEquipe }
+
+  SgWorker:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Workers OCR - nenhuma entrada alem de SSH da equipe
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref IpEquipe }
+
+  # ------------------------------------------------- balanceador (R5)
+  Alb:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Scheme: internet-facing
+      Subnets: [!Ref SubnetA, !Ref SubnetB]
+      SecurityGroups: [!Ref SgAlb]
+      LoadBalancerAttributes:
+        - { Key: idle_timeout.timeout_seconds, Value: "120" }
+
+  GrupoAlvoApi:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      Protocol: HTTP
+      Port: 8000
+      TargetType: instance
+      HealthCheckPath: /saude
+      HealthCheckIntervalSeconds: 10
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: "15" }
+
+  Ouvinte:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - { Type: forward, TargetGroupArn: !Ref GrupoAlvoApi }
+
+  # ------------------------------------------------- servico de entrada
+  ModeloApi:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: !Ref TipoApi
+        KeyName: !Ref KeyName
+        IamInstanceProfile: { Name: LabInstanceProfile }   # credenciais pelo papel (R8)
+        SecurityGroupIds: [!Ref SgApi]
+        MetadataOptions: { HttpTokens: required }
+        TagSpecifications:
+          - ResourceType: instance
+            Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-api" }]
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euxo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get -o DPkg::Lock::Timeout=300 update
+            apt-get -o DPkg::Lock::Timeout=300 install -y python3-venv unzip
+            TOKEN=$(curl -sX PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+            IID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+            AZ=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/availability-zone)
+            mkdir -p /opt/app && python3 -m venv /opt/app/venv
+            /opt/app/venv/bin/pip install -q boto3
+            /opt/app/venv/bin/python -c "import boto3; boto3.client('s3').download_file('${ArtifactBucket}', '${CodeKey}', '/opt/app/codigo.zip')"
+            cd /opt/app && unzip -o -q codigo.zip
+            /opt/app/venv/bin/pip install -q -r /opt/app/entrada/requirements.txt
+            cat > /etc/systemd/system/entrada.service <<EOF
+            [Unit]
+            Description=Servico de entrada (API)
+            After=network-online.target
+            [Service]
+            WorkingDirectory=/opt/app/entrada
+            Environment=AWS_REGION=${AWS::Region}
+            Environment=BUCKET_IMAGENS=${BucketImagens}
+            Environment=FILA_OCR_URL=${FilaOcr}
+            Environment=FILA_RESULTADOS_URL=${FilaResultados}
+            Environment=TABELA_PEDIDOS=${TabelaPedidos}
+            Environment=TABELA_ITENS=${TabelaItens}
+            Environment=TABELA_LANCAMENTOS=${TabelaLancamentos}
+            Environment=INSTANCE_ID=$IID
+            Environment=AZ=$AZ
+            ExecStart=/opt/app/venv/bin/uvicorn app:app --host 0.0.0.0 --port 8000
+            Restart=always
+            [Install]
+            WantedBy=multi-user.target
+            EOF
+            systemctl daemon-reload
+            systemctl enable --now entrada
+
+  GrupoApi:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 1
+        MaxBatchSize: 1
+        PauseTime: PT3M
+    Properties:
+      VPCZoneIdentifier: [!Ref SubnetA, !Ref SubnetB]
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ModeloApi
+        Version: !GetAtt ModeloApi.LatestVersionNumber
+      MinSize: "0"
+      MaxSize: "4"
+      DesiredCapacity: !Ref QtdApi
+      TargetGroupARNs: [!Ref GrupoAlvoApi]
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 300
+
+  # ------------------------------------------- servico de trabalho (OCR)
+  ModeloWorker:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: !Ref TipoWorker
+        KeyName: !Ref KeyName
+        IamInstanceProfile: { Name: LabInstanceProfile }
+        SecurityGroupIds: [!Ref SgWorker]
+        MetadataOptions: { HttpTokens: required }
+        TagSpecifications:
+          - ResourceType: instance
+            Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-worker" }]
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euxo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get -o DPkg::Lock::Timeout=300 update
+            apt-get -o DPkg::Lock::Timeout=300 install -y python3-venv unzip tesseract-ocr tesseract-ocr-por
+            TOKEN=$(curl -sX PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+            IID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+            AZ=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/availability-zone)
+            mkdir -p /opt/app && python3 -m venv /opt/app/venv
+            /opt/app/venv/bin/pip install -q boto3
+            /opt/app/venv/bin/python -c "import boto3; boto3.client('s3').download_file('${ArtifactBucket}', '${CodeKey}', '/opt/app/codigo.zip')"
+            cd /opt/app && unzip -o -q codigo.zip
+            /opt/app/venv/bin/pip install -q -r /opt/app/ocr-worker/requirements.txt
+            cat > /etc/systemd/system/ocr-worker.service <<EOF
+            [Unit]
+            Description=Servico de trabalho (OCR)
+            After=network-online.target
+            [Service]
+            WorkingDirectory=/opt/app/ocr-worker
+            Environment=AWS_REGION=${AWS::Region}
+            Environment=FILA_OCR_URL=${FilaOcr}
+            Environment=FILA_RESULTADOS_URL=${FilaResultados}
+            Environment=BUCKET_TEXTOS=${BucketTextos}
+            Environment=VISIBILIDADE_S=${VisibilidadeS}
+            Environment=PROCESSOS=$(nproc)
+            Environment=OMP_THREAD_LIMIT=1
+            Environment=INSTANCE_ID=$IID
+            Environment=AZ=$AZ
+            ExecStart=/opt/app/venv/bin/python -u worker.py
+            Restart=always
+            [Install]
+            WantedBy=multi-user.target
+            EOF
+            systemctl daemon-reload
+            systemctl enable --now ocr-worker
+
+  GrupoWorkers:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 1
+        MaxBatchSize: 1
+        PauseTime: PT3M
+    Properties:
+      VPCZoneIdentifier: [!Ref SubnetA, !Ref SubnetB]   # duas zonas (R5)
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ModeloWorker
+        Version: !GetAtt ModeloWorker.LatestVersionNumber
+      MinSize: "0"
+      MaxSize: "4"
+      DesiredCapacity: !Ref QtdWorkers
+      HealthCheckType: EC2
+      HealthCheckGracePeriod: 300
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "http://${Alb.DNSName}"
+  BucketImagens:
+    Value: !Ref BucketImagens
+  BucketTextos:
+    Value: !Ref BucketTextos
+  FilaOcr:
+    Value: !Ref FilaOcr
+  FilaResultados:
+    Value: !Ref FilaResultados
+  FilaOcrDlq:
+    Value: !Ref FilaOcrDlq
+  TabelaPedidos:
+    Value: !Ref TabelaPedidos
+  TabelaItens:
+    Value: !Ref TabelaItens
+  TabelaLancamentos:
+    Value: !Ref TabelaLancamentos
+  GrupoApi:
+    Value: !Ref GrupoApi
+  GrupoWorkers:
+    Value: !Ref GrupoWorkers
