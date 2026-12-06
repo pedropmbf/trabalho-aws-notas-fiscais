@@ -3,13 +3,10 @@
 Sistema distribuído na AWS que recebe fotos de notas fiscais e devolve **fornecedor, data e valor** de
 cada uma, com OCR feito pelo Tesseract **em paralelo** (uma imagem por processo, em duas instâncias e duas zonas).
 
-```
-cliente ──HTTP──▶ ALB ──▶ entrada (API, 2 instâncias, us-east-1a/b) ──SQS "ocr"──▶ ocr-worker (2 instâncias, us-east-1a/b)
-                                │  ▲                                                     │
-                                │  └──────────────── SQS "resultados" ◀──────────────────┘
-                                ▼
-                 S3 imagens · DynamoDB pedidos/itens/lancamentos            S3 textos (texto bruto do OCR)
-```
+![Arquitetura](docs/diagrama.png)
+
+<p align="center"><img src="docs/exemplo-nota.jpg" width="420" alt="Nota fiscal fictícia de exemplo"></p>
+<p align="center"><em>Exemplo de nota fictícia gerada por <code>gerador/gerar_notas.py</code>: o OCR extrai fornecedor, CNPJ, número, data e valor.</em></p>
 
 ## Estrutura
 
