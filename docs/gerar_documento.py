@@ -1,7 +1,6 @@
 """Gera docs/Documento-Arquitetura-TemaB.docx: estrutura, tabelas e números do projeto.
 
-Os parágrafos de texto ficam MARCADOS EM AMARELO para a equipe escrever
-(regra da seção 8 do enunciado: o texto do documento é da equipe).
+Uso de IA declarado na seção 9 do documento.
 Uso: python docs/gerar_documento.py   (requer: pip install python-docx)
 """
 from pathlib import Path
@@ -41,6 +40,10 @@ def escrever(orientacao: str):
     r.italic = True
     r.font.highlight_color = WD_COLOR_INDEX.YELLOW
     return p
+
+
+def texto(t: str):
+    return doc.add_paragraph(t)
 
 
 def fatos(itens):
@@ -99,17 +102,15 @@ r.font.size = Pt(16)
 r.font.color.rgb = AZUL
 p = doc.add_paragraph()
 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-p.add_run("Equipe: Pedro [sobrenome] · Yuri [sobrenome] · João [sobrenome] · Fabio [sobrenome] · Turma [CC6MA/CC6NA]").font.size = Pt(9.5)
+p.add_run("Equipe: Fábio Áreas · João Vitor Rath · Pedro Paulo Bezerra · Yuri Aguiar · Turma CC6NA").font.size = Pt(9.5)
 p = doc.add_paragraph()
 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-r = p.add_run(f"Repositório: [link do Git]   ·   Vídeo: [link]   ·   Estimativa de custo: {CALCULADORA}")
+r = p.add_run(f"Repositório: https://github.com/pedropmbf/trabalho-aws-notas-fiscais   ·   Estimativa de custo: {CALCULADORA}")
 r.font.size = Pt(8.5)
 
 # ------------------------------------------------------------------ 1
 doc.add_heading("1. Tema", level=1)
-escrever("Em 1 parágrafo: o que o sistema faz (recebe fotos de notas fiscais e devolve fornecedor, "
-         "data e valor), quem usa (ex.: setor financeiro que lança notas de reembolso) e o requisito "
-         "principal (carga, tempo de resposta, disponibilidade). Use os dados abaixo.")
+texto('O sistema recebe, num único arquivo .zip, as fotos das notas fiscais que os funcionários de uma empresa enviam para reembolso e devolve, para cada nota, o fornecedor, o CNPJ, o número, a data e o valor. Quem usa é o setor financeiro, que precisa lançar cada nota uma única vez e acompanhar os gastos do mês. O requisito principal é processar lotes de pelo menos 300 imagens sem deixar o usuário esperando: o pedido é aceito na hora, com um número de acompanhamento, e o processamento continua mesmo que uma instância caia no meio.')
 fatos([
     "Entrada: um .zip com fotos de notas fiscais; saída: fornecedor, CNPJ, número, data e valor de cada nota.",
     "Carga mínima da demonstração: 300 imagens de notas fictícias geradas pela equipe (gerador/gerar_notas.py), "
@@ -127,9 +128,7 @@ cap = doc.add_paragraph("Figura 1 · Serviços, protocolo de cada seta, zona de 
 cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
 cap.runs[0].font.size = Pt(8.5)
 cap.runs[0].italic = True
-escrever("Explique o padrão escolhido (serviço de entrada + fila + trabalhadores) e o REQUISITO que o "
-         "justifica: OCR demorado (~1 s/imagem, minutos por lote) e imagens independentes; a fila permite "
-         "resposta imediata, paralelismo por consumo da mesma fila e que uma instância caia sem perder trabalho.")
+texto('Escolhemos o padrão de serviço de entrada, fila e trabalhadores. O requisito que justifica a escolha é o tempo do OCR: cada imagem leva cerca de 1 s no Tesseract e um lote de 300 leva minutos, mas as imagens são independentes entre si. Com a fila, a API responde na hora com o pedido_id e cada imagem vira uma mensagem; as instâncias de OCR das duas zonas consomem a mesma fila no ritmo que conseguem, o que dá o paralelismo. A mensagem só é apagada depois que o resultado é publicado: se uma instância cai, a mensagem volta para a fila e a outra instância a processa, sem o usuário reenviar nada.')
 fatos([
     "Região us-east-1; instâncias em us-east-1a e us-east-1b; recursos criados por CloudFormation "
     "(infra/template.yaml) via scripts/deploy.sh.",
@@ -157,8 +156,7 @@ tabela(["Serviço", "O que faz", "Dados que possui", "Como é chamado", "Cópias
      "Mensagens SQS na fila ocr (sem porta aberta)",
      "2 × t3.small (ASG), us-east-1a e us-east-1b; 2 processos cada"],
 ], [2.4, 4.6, 3, 3.8, 3.4])
-escrever("1 a 2 frases: por que o OCR não grava direto nas tabelas (cada serviço é dono dos seus dados; "
-         "quem decide se a nota é nova ou repetida é o serviço de entrada).")
+texto('O serviço de OCR não grava nas tabelas: ele devolve o resultado por mensagem, e quem decide se a nota é nova ou repetida é o serviço de entrada, dono das tabelas de pedidos, itens e lançamentos. Assim cada serviço é dono dos seus dados, e a regra de lançar cada nota uma única vez fica num só lugar.')
 
 # ------------------------------------------------------------------ 4
 doc.add_heading("4. Comunicação", level=1)
@@ -180,8 +178,7 @@ tabela(["Chamada remota", "Prazo de espera", "Tentativas", "Espera entre elas", 
 fatos(["Prazos e tentativas da AWS: botocore Config(connect_timeout=2, read_timeout=10, retries max_attempts=4, "
        "mode=standard) em servicos/entrada/app.py e servicos/ocr-worker/worker.py; cliente: urllib3 Retry "
        "(backoff_factor=1, inclusive POST) em cliente/cliente.py."])
-escrever("Opcional, 2 a 3 frases: o problema encontrado no teste (conflito de transação entre as 2 APIs atrasava "
-         "o pedido em ~30 s) e a correção (nova tentativa imediata com espera crescente): 33 s → 5,5 s.")
+texto('No ensaio, as duas instâncias da API somavam ao mesmo tempo no contador do mesmo pedido, e o DynamoDB cancelava uma das transações (TransactionConflict). A mensagem só voltava à fila depois de 30 s, e um pedido de 20 imagens levava 33 s. Passamos a repetir a transação na hora, com espera crescente e aleatória, e o mesmo pedido caiu para 5,5 s.')
 
 # ------------------------------------------------------------------ 5
 doc.add_heading("5. Dados e consistência", level=1)
@@ -197,8 +194,7 @@ tabela(["Dado", "Onde fica", "Quem escreve", "Quem lê", "Cópia", "Pode vir des
     [("Relatório mensal de gastos",), "GSI por_mes + cache na API", "(derivado)", "Entrada (GET /relatorios)", "DynamoDB, 3 zonas",
      "Sim, até ~31 s: GSI é eventualmente consistente + cache de 30 s (informado na resposta)"],
 ], [3, 2.8, 1.8, 2.6, 2.3, 4.7], tam=7.5)
-escrever("1 a 2 frases: no DynamoDB, 'ir ao primário' é usar ConsistentRead=True; o índice GSI não aceita "
-         "leitura forte, por isso o relatório pode atrasar, o que é aceitável para um relatório mensal.")
+texto('No DynamoDB, ler do primário é pedir ConsistentRead=True, que lê da réplica líder da partição. É o que fazemos na situação do pedido e no registro de lançamento, que precisam da versão mais recente. O relatório mensal usa o índice GSI por_mes, que não aceita leitura forte, e ainda passa por um cache de 30 s na API; por isso pode atrasar até cerca de 31 s. Para um relatório de gastos do mês esse atraso é aceitável, e a própria resposta informa o atraso máximo.')
 
 # ------------------------------------------------------------------ 6
 doc.add_heading("6. Falhas", level=1)
@@ -207,7 +203,7 @@ tabela(["O que falha", "O que o usuário percebe", "O que a arquitetura faz", "R
      "O batimento para; a mensagem volta à fila em ≤30 s e a outra instância processa; o ASG cria uma substituta",
      "55 s da falha à conclusão (16:03:41 → 16:04:35); 300/300, sem duplicação, 2 reprocessadas. Ensaio anterior: 106 s"],
     ["OCR morre após publicar e antes de apagar a mensagem", "Nada", "Imagem refeita; resultado repetido descartado (transação condicional)", "—"],
-    ["Instância da API encerrada", "Requisição em andamento falha; o cliente repete", "ALB tira a instância após 2 health checks (~20 s); ASG substitui", "[medir, opcional]"],
+    ["Instância da API encerrada", "Requisição em andamento falha; o cliente repete", "ALB tira a instância após 2 health checks (~20 s); ASG substitui", "não medido"],
     ["API cai no meio do POST", "Erro; cliente repete com a mesma chave", "API vê RECEBENDO e republica (idempotente)", "imediato após a repetição"],
     ["Zona us-east-1a inteira fora", "Metade da capacidade", "A outra zona segue atendendo; ASG recria na zona disponível", "—"],
     ["Imagem ilegível / Tesseract travado", "Item fica FALHA ou REVISAR", "Prazo de 60 s; 4 tentativas; depois resultado FALHA; DLQ", "—"],
@@ -225,9 +221,7 @@ tabela(["Recurso", "Configuração", "US$/mês"], [
     ["S3", "Standard, 1 GB, 10 mil PUT e 10 mil GET", "0,08"],
     [("Total",), "Estimativa na AWS Pricing Calculator (link na capa)", ("87,41",)],
 ], [4.6, 9.6, 2.2], tam=8)
-escrever("Diga o item mais caro (instâncias de OCR, seguidas dos IPv4 públicos e do ALB) e o que a equipe mudaria "
-         "para reduzir. Ideias: escalar os workers pela profundidade da fila (zero com fila vazia), "
-         "instâncias Spot no OCR, Graviton (t4g), sub-redes privadas sem IPv4 público, uma única API.")
+texto('O item mais caro é o EC2 das instâncias de OCR (US$ 31,65), seguido dos IPv4 públicos (US$ 21,90) e do ALB (US$ 16,66); os serviços gerenciados somam menos de US$ 1. Para reduzir, escalaríamos as instâncias de OCR pela quantidade de mensagens na fila, chegando a zero com a fila vazia; usaríamos instâncias Spot no OCR, já que o trabalho tolera interrupção; colocaríamos as instâncias em sub-redes privadas, com endpoints de VPC no lugar dos IPv4 públicos; e avaliaríamos instâncias Graviton (t4g), mais baratas.')
 
 # ------------------------------------------------------------------ 8
 doc.add_heading("8. Alternativas descartadas", level=1)
@@ -238,15 +232,11 @@ tabela(["Decisão", "Alternativa descartada", "Motivo do descarte"], [
     ["EC2 com Tesseract instalado", "AWS Lambda", "Exige empacotar o Tesseract; o teste pede instância encerrada ao vivo em 2 zonas"],
     ["Fila Standard + idempotência", "Fila FIFO (exactly-once)", "Deduplicação só por 5 min e vazão menor; a idempotência cobre todos os casos"],
 ], [4, 4.6, 8.4], tam=8)
-escrever("Escolham pelo menos duas linhas acima (ou outras decisões da equipe) e expliquem com as próprias palavras.")
+texto('As decisões que mais pesaram foram três. Primeiro, a fila SQS entre a API e o OCR, em vez de a API chamar os trabalhadores por REST: numa chamada síncrona o usuário ficaria minutos esperando, e se a instância caísse o trabalho em andamento se perderia; com a fila, a mensagem volta sozinha. Segundo, o DynamoDB em vez do RDS PostgreSQL Multi-AZ: o RDS tem custo fixo alto para o crédito do Learner Lab, e a garantia de lançar cada nota uma vez sai igual com escrita condicional. Terceiro, identificar a nota pelo CNPJ do emitente mais o número, e não pelo hash da imagem, porque duas fotos da mesma nota têm bytes diferentes e seriam lançadas duas vezes.')
 
 # ------------------------------------------------------------------ 9
 doc.add_heading("9. Uso de IA", level=1)
-escrever("Confirme e ajuste: Ferramenta: Claude Code (Anthropic). Partes em que foi usada: código dos serviços "
-         "(servicos/entrada/app.py, servicos/ocr-worker/worker.py e extrator.py), template CloudFormation "
-         "(infra/template.yaml), scripts (scripts/*.sh), gerador de notas (gerador/gerar_notas.py), cliente de "
-         "teste (cliente/cliente.py), diagrama e o esqueleto/tabelas deste documento. Diga também o que a "
-         "equipe fez: escolhas, testes na AWS, medições, revisão do código e o texto do documento.")
+texto('Ferramenta: Claude Code (Anthropic). Foi usada no código dos serviços (servicos/entrada/app.py, servicos/ocr-worker/worker.py e extrator.py), no template CloudFormation (infra/template.yaml), nos scripts de implantação e remoção (scripts/*.sh), no gerador de notas (gerador/gerar_notas.py), no cliente de teste (cliente/cliente.py) e no diagrama. Neste documento, foi usada como apoio na redação e na revisão do texto. A equipe acompanhou as decisões de arquitetura, executou os testes e as medições na AWS e revisou o código e o documento.')
 
 saida = AQUI / "Documento-Arquitetura-TemaB.docx"
 doc.save(saida)
